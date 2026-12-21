@@ -1,6 +1,19 @@
 """Readable, data-backed WordPress running reports."""
 from html import escape
 
+CORE_TAGS = ('달리기', '건강')
+
+
+def build_post_tags(stats):
+    """Build WordPress tag names matching the blog's core/detail tag policy."""
+    tags = list(CORE_TAGS)
+    if (stats or {}).get('activity_type') == 'walking':
+        tags.append('걷기')
+    distance = (stats or {}).get('distance')
+    if distance is not None and distance > 0:
+        tags.append(f'{distance / 1000:.2f}km')
+    return tags
+
 
 def _duration(seconds):
     if seconds is None:

@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from processor import GpxProcessor
-from report import render_report
+from report import build_post_tags, render_report
 
 
 class GpxReportTests(unittest.TestCase):
@@ -38,6 +38,15 @@ class GpxReportTests(unittest.TestCase):
         self.assertNotIn('평균 심박', html)
         self.assertNotIn('최저', html)
         self.assertIn('10:00/km', html)
+
+    def test_build_post_tags_matches_blog_policy(self):
+        self.assertEqual(build_post_tags({'distance': 7510.0, 'activity_type': 'running'}),
+                         ['달리기', '건강', '7.51km'])
+        self.assertEqual(build_post_tags({'distance': 15500.0}),
+                         ['달리기', '건강', '15.50km'])
+        self.assertEqual(build_post_tags({'distance': 1500.0, 'activity_type': 'walking'}),
+                         ['달리기', '건강', '걷기', '1.50km'])
+        self.assertEqual(build_post_tags({'distance': 0}), ['달리기', '건강'])
 
 
 if __name__ == '__main__':

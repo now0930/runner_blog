@@ -1,6 +1,7 @@
 import requests
 import logging
 import os
+from html import unescape
 from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
@@ -19,9 +20,11 @@ class WordPressPublisher:
         if self.base_url:
             self.posts_api_url = f"{self.base_url.rstrip('/')}/wp-json/wp/v2/posts"
             self.media_api_url = f"{self.base_url.rstrip('/')}/wp-json/wp/v2/media"
+            self.tags_api_url = f"{self.base_url.rstrip('/')}/wp-json/wp/v2/tags"
         else:
             self.posts_api_url = None
             self.media_api_url = None
+            self.tags_api_url = None
 
         # Debug logging for WordPressPublisher initialization
         if not self.config.WORDPRESS_URL:
@@ -142,9 +145,83 @@ class WordPressPublisher:
             logger.error(f"Failed to copy file to expected location: {e}")
             return False
 
-    def create_post(self, title, content, status='publish', featured_media_id=None):
+    def _get_or_create_tag_id(self, name):
+        """Find an existing WordPress tag by exact name, or create it if absent."""
+        cleaned = name.strip()
+        if not cleaned or not self.tags_api_url:
+            return None
+
+        target = cleaned.lower()
+        try:
+            response = requests.get(
+                self.tags_api_url,
+                auth=self._get_auth_headers(),
+                params={'search': cleaned, 'per_page': 100},
+                timeout=15
+            )
+            if response.status_code != 200:
+                logger.error(
+                    "WordPress tag lookup failed for '%s' (Status %s): %s",
+                    cleaned, response.status_code, response.text
+                )
+                return None
+
+            for item in response.json():
+                item_name = unescape(str(item.get('name', ''))).strip().lower()
+                if item_name == target and item.get('id') is not None:
+                    return int(item['id'])
+
+            create_response = requests.post(
+                self.tags_api_url,
+                auth=self._get_auth_headers(),
+                json={'name': cleaned},
+                timeout=15
+            )
+            if create_response.status_code in (200, 201):
+                tag_id = create_response.json().get('id')
+                if tag_id is not None:
+                    logger.info("Created WordPress tag '%s' (ID: %s)", cleaned, tag_id)
+                    return int(tag_id)
+            elif create_response.status_code == 400:
+                error_data = create_response.json()
+                if error_data.get('code') == 'term_exists':
+                    term_id = (error_data.get('data') or {}).get('term_id')
+                    if term_id is not None:
+                        return int(term_id)
+
+            logger.error(
+                "WordPress tag creation failed for '%s' (Status %s): %s",
+                cleaned, create_response.status_code, create_response.text
+            )
+            return None
+        except (requests.exceptions.RequestException, ValueError, TypeError) as e:
+            logger.error("Error resolving WordPress tag '%s': %s", cleaned, e)
+            return None
+
+    def resolve_tag_ids(self, tags):
+        """Convert a sequence of tag IDs or tag names into unique WordPress tag IDs."""
+        if not self.is_enabled or not tags:
+            return []
+
+        resolved = []
+        seen_names = set()
+        for tag in tags:
+            tag_id = None
+            if isinstance(tag, int) and not isinstance(tag, bool):
+                tag_id = tag
+            elif isinstance(tag, str):
+                cleaned = tag.strip()
+                if not cleaned or cleaned.lower() in seen_names:
+                    continue
+                seen_names.add(cleaned.lower())
+                tag_id = self._get_or_create_tag_id(cleaned)
+            if tag_id is not None and tag_id not in resolved:
+                resolved.append(tag_id)
+        return resolved
+
+    def create_post(self, title, content, status='publish', featured_media_id=None, tags=None):
         """
-        Creates a new post on WordPress, optionally associating featured media.
+        Creates a new post on WordPress, optionally associating featured media and tags.
         Note: Non-image media (like GPX) must NOT be passed to featured_media_id.
         """
         if not self.is_enabled:
@@ -159,6 +236,10 @@ class WordPressPublisher:
         }
         if featured_media_id:
             payload['featured_media'] = featured_media_id
+        if tags:
+            tag_ids = self.resolve_tag_ids(tags)
+            if tag_ids:
+                payload['tags'] = tag_ids
 
         try:
             logger.info(f"Creating WordPress post: '{title}'")

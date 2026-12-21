@@ -51,6 +51,7 @@ class WordPressPostingPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("A pleasant evening run.", call_kwargs["content"])
         self.assertIn('[sgpx gpx="/wp-content/uploads/gpx/test.gpx"]', call_kwargs["content"])
         self.assertIsNone(call_kwargs["featured_media_id"])
+        self.assertEqual(call_kwargs["tags"], ["달리기", "건강", "5.20km"])
 
     async def test_wordpress_disabled_skips_posting(self):
         """워드프레스 설정이 비활성화된 경우 create_post를 호출하지 않는지 검증"""
@@ -137,7 +138,84 @@ class WordPressPublisherUnitTests(unittest.TestCase):
 
             called_payload = mock_post.call_args.kwargs["json"]
             self.assertNotIn("featured_media", called_payload)
+            self.assertNotIn("tags", called_payload)
             self.assertEqual(called_payload["title"], "Test Title")
+
+    def test_create_post_resolves_and_creates_tags(self):
+        """기존 태그는 정확히 일치하는 ID를 재사용하고 없는 태그는 생성해 게시 payload에 포함"""
+        config = SimpleNamespace(
+            WORDPRESS_URL="https://myblog.com",
+            WORDPRESS_USERNAME="admin",
+            WORDPRESS_PASSWORD="app-password"
+        )
+        wp = WordPressPublisher(config)
+
+        def fake_get(url, auth=None, params=None, timeout=None):
+            res = Mock(status_code=200)
+            query = params["search"]
+            if query == "달리기":
+                res.json.return_value = [{"id": 1793, "name": "달리기"}]
+            elif query == "건강":
+                res.json.return_value = [{"id": 662, "name": "건강"}]
+            elif query == "7.51km":
+                # Substring distraction should not match exact name '7.51km'
+                res.json.return_value = [{"id": 2500, "name": "17.51km"}]
+            else:
+                res.json.return_value = []
+            return res
+
+        def fake_post(url, auth=None, json=None, timeout=None):
+            res = Mock()
+            if url.endswith("/wp-json/wp/v2/tags"):
+                res.status_code = 201
+                res.json.return_value = {"id": 2501, "name": json["name"]}
+            else:
+                res.status_code = 201
+                res.json.return_value = {"id": 10099, "link": "https://myblog.com/post-10099"}
+            return res
+
+        with patch("requests.get", side_effect=fake_get), \
+             patch("requests.post", side_effect=fake_post) as mock_post:
+            result = wp.create_post(
+                title="7.51km 완주 러닝 분석",
+                content="<p>Run</p>",
+                status="publish",
+                featured_media_id=None,
+                tags=["달리기", "건강", "7.51km", "달리기"]
+            )
+
+        self.assertEqual(result["id"], 10099)
+        self.assertEqual(mock_post.call_count, 2)
+        tag_create_call, post_create_call = mock_post.call_args_list
+        self.assertTrue(tag_create_call.args[0].endswith("/wp-json/wp/v2/tags"))
+        self.assertEqual(tag_create_call.kwargs["json"], {"name": "7.51km"})
+        self.assertEqual(post_create_call.kwargs["json"]["tags"], [1793, 662, 2501])
+
+    def test_resolve_tag_ids_handles_term_exists_and_failure(self):
+        """term_exists 응답은 기존 term_id를 사용하고, 오류 태그는 건너뛰고 나머지 태그만 반환"""
+        config = SimpleNamespace(
+            WORDPRESS_URL="https://myblog.com",
+            WORDPRESS_USERNAME="admin",
+            WORDPRESS_PASSWORD="app-password"
+        )
+        wp = WordPressPublisher(config)
+
+        def fake_get(url, auth=None, params=None, timeout=None):
+            if params["search"] == "실패태그":
+                return Mock(status_code=500, text="server error")
+            return Mock(status_code=200, json=Mock(return_value=[]))
+
+        def fake_post(url, auth=None, json=None, timeout=None):
+            return Mock(
+                status_code=400,
+                json=Mock(return_value={"code": "term_exists", "data": {"term_id": 2600}})
+            )
+
+        with patch("requests.get", side_effect=fake_get), \
+             patch("requests.post", side_effect=fake_post):
+            tag_ids = wp.resolve_tag_ids([1793, "7.51km", "실패태그"])
+
+        self.assertEqual(tag_ids, [1793, 2600])
 
 
 if __name__ == "__main__":

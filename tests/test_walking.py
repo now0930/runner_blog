@@ -66,6 +66,8 @@ class WalkingPublicationTests(unittest.IsolatedAsyncioTestCase):
         publisher.create_post.assert_called_once()
         content = publisher.create_post.call_args.kwargs['content']
         self.assertEqual(content, '<p>총 거리: 1.50km</p>\n<p>총 시간: 20분 0초</p>')
+        self.assertEqual(publisher.create_post.call_args.kwargs['tags'],
+                         ['달리기', '건강', '걷기', '1.50km'])
 
     async def test_missing_walking_duration_is_not_published(self):
         manager = SimpleNamespace(download_gpx_file=AsyncMock(return_value='/tmp/walk.gpx'))

@@ -8,7 +8,7 @@ from config import ConfigManager
 from analyzer import create_analyzer
 from gemini_support import AnalysisError
 from processor import GpxProcessor
-from report import render_report, render_walking_report
+from report import build_post_tags, render_report, render_walking_report
 from telegram_bot import TelegramManager
 from wordpress import WordPressPublisher
 
@@ -53,9 +53,11 @@ async def handle_new_message(event):
                     logger.error("Walking GPX lacks distance or duration; publication skipped: %s", gpx_file_path)
                     return
                 title, content = render_walking_report(gpx_stats)
+                tags = build_post_tags(gpx_stats)
                 if _wordpress_publisher and _wordpress_publisher.is_enabled:
                     post_data = _wordpress_publisher.create_post(
-                        title=title, content=content, status='publish', featured_media_id=None)
+                        title=title, content=content, status='publish',
+                        featured_media_id=None, tags=tags)
                     if post_data:
                         logger.info("Published walking post: %s", post_data.get('id'))
                     else:
@@ -106,6 +108,7 @@ async def handle_new_message(event):
                     # Prepare content for WordPress post
                     post_title = analysis.get('title', f"GPX Activity: {file_name}")
                     post_content = render_report(gpx_stats, analysis, file_name)
+                    post_tags = build_post_tags(gpx_stats)
                     
                     # Create WordPress post directly with shortcode (do NOT set GPX as featured_media)
                     if _wordpress_publisher and _wordpress_publisher.is_enabled:
@@ -113,7 +116,8 @@ async def handle_new_message(event):
                             title=post_title,
                             content=post_content,
                             status='publish',
-                            featured_media_id=None
+                            featured_media_id=None,
+                            tags=post_tags
                         )
                         
                         if post_data:
