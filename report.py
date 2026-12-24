@@ -45,7 +45,25 @@ def render_walking_report(stats):
     return title, content
 
 
-def render_report(stats, analysis, file_name):
+def _normalize_images(images):
+    normalized = []
+    for item in images or []:
+        if isinstance(item, str):
+            url = item.strip()
+            if url:
+                normalized.append({'url': url, 'alt': '', 'caption': ''})
+        elif isinstance(item, dict):
+            url = (item.get('url') or '').strip()
+            if url:
+                normalized.append({
+                    'url': url,
+                    'alt': (item.get('alt') or '').strip(),
+                    'caption': (item.get('caption') or '').strip(),
+                })
+    return normalized
+
+
+def render_report(stats, analysis, file_name, images=None):
     """Render measured stats separately from the model's prose."""
     distance, duration = stats.get('distance'), stats.get('duration')
     splits = stats.get('splits') or []
@@ -113,6 +131,18 @@ def render_report(stats, analysis, file_name):
     html += ['</ol>',
              '<p><small>심박 구간과 훈련 강도는 개인의 최대 심박수·평소 기록·체감 강도가 없어 단정할 수 없습니다. 고도는 GPS 기록값이며 누적 상승량을 뜻하지 않습니다.</small></p>',
              f'<h2>달린 경로</h2><p>[sgpx gpx="/wp-content/uploads/gpx/{escape(file_name, quote=True)}"]</p>']
+    valid_images = _normalize_images(images)
+    if valid_images:
+        html.append('<h2>러닝 사진</h2>')
+        for index, image in enumerate(valid_images, start=1):
+            url = escape(image['url'], quote=True)
+            caption = image['caption']
+            alt = escape(image['alt'] or caption or f'러닝 사진 {index}', quote=True)
+            figure = f'<figure><img src="{url}" alt="{alt}" style="max-width:100%;height:auto;" />'
+            if caption:
+                figure += f'<figcaption>{escape(caption)}</figcaption>'
+            figure += '</figure>'
+            html.append(figure)
     return '\n'.join(html)
 
 

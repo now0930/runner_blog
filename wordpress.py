@@ -1,8 +1,10 @@
+import mimetypes
 import requests
 import logging
 import os
+import re
 from html import unescape
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 logger = logging.getLogger(__name__)
 
@@ -72,9 +74,42 @@ class WordPressPublisher:
             return media_url
         return None
 
-    async def upload_media(self, file_path):
+    @staticmethod
+    def _guess_mime_type(file_path):
+        ext = os.path.splitext(file_path)[1].lower()
+        explicit = {
+            '.gpx': 'application/gpx+xml',
+            '.jpg': 'image/jpeg',
+            '.jpeg': 'image/jpeg',
+            '.png': 'image/png',
+            '.webp': 'image/webp',
+            '.gif': 'image/gif',
+        }
+        if ext in explicit:
+            return explicit[ext]
+        guessed, _ = mimetypes.guess_type(file_path)
+        return guessed or 'application/octet-stream'
+
+    @staticmethod
+    def _build_upload_filename_and_disposition(file_name):
+        safe_name = os.path.basename(file_name).replace('"', '').replace('\r', '').replace('\n', '')
+        stem, ext = os.path.splitext(safe_name)
+        ascii_stem = re.sub(r'[^A-Za-z0-9._-]', '_', stem).strip('._')
+        ascii_ext = re.sub(r'[^A-Za-z0-9.]', '', ext)
+        ascii_name = f"{ascii_stem or 'upload'}{ascii_ext}"
+        try:
+            safe_name.encode('ascii')
+            is_ascii = True
+        except UnicodeEncodeError:
+            is_ascii = False
+        if is_ascii and safe_name:
+            return safe_name, f'attachment; filename="{safe_name}"'
+        encoded = quote(safe_name)
+        return ascii_name, f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{encoded}'
+
+    async def upload_media(self, file_path, mime_type=None):
         """
-        Uploads a file to WordPress media library and returns its ID and URL.
+        Uploads a file (GPX or image) to WordPress media library and returns its ID and URL.
         Returns: (media_id, media_url, source_url)
         """
         if not self.is_enabled:
@@ -82,21 +117,22 @@ class WordPressPublisher:
             return None, None, None
 
         file_name = os.path.basename(file_path)
+        content_type = mime_type or self._guess_mime_type(file_path)
+        upload_name, disposition = self._build_upload_filename_and_disposition(file_name)
         try:
             with open(file_path, 'rb') as f:
-                # Specify MIME type explicitly as application/gpx+xml
-                files = {'file': (file_name, f, 'application/gpx+xml')}
+                files = {'file': (upload_name, f, content_type)}
                 headers = {
-                    'Content-Disposition': f'attachment; filename="{file_name}"'
+                    'Content-Disposition': disposition
                 }
-                
-                logger.info(f"Uploading {file_name} to WordPress media library...")
+
+                logger.info(f"Uploading {file_name} ({content_type}) to WordPress media library...")
                 response = requests.post(
                     self.media_api_url,
                     auth=self._get_auth_headers(),
                     files=files,
                     headers=headers,
-                    timeout=30
+                    timeout=60
                 )
                 if response.status_code not in (200, 201):
                     logger.error(f"WordPress media upload failed with status {response.status_code}: {response.text}")

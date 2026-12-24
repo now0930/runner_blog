@@ -21,3 +21,5 @@ class ConfigManager:
         self.WORDPRESS_URL = os.getenv("WORDPRESS_URL")
         self.WORDPRESS_USERNAME = os.getenv("WORDPRESS_USERNAME")
         self.WORDPRESS_PASSWORD = os.getenv("WORDPRESS_PASSWORD")
+        self.GPX_IMAGE_WAIT_SECONDS = float(os.getenv("GPX_IMAGE_WAIT_SECONDS", "15"))
+        self.PENDING_IMAGE_TTL_SECONDS = float(os.getenv("PENDING_IMAGE_TTL_SECONDS", "600"))
